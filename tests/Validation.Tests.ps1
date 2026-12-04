@@ -140,6 +140,53 @@ Describe 'Test-PublishNotes' {
         (Test-PublishNotes -PublishDir $pub).Warnings | Should -BeNullOrEmpty
     }
 
+    It 'errors on a body embed whose file is missing' {
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body "![[nope.png]]`n![a](img/nope.webp)"
+        $r = Test-PublishNotes -PublishDir $pub
+        $r.Errors | Should -HaveCount 2
+        $r.Errors[0] | Should -BeLike '*immagine nel corpo non trovata*nope.png*'
+        $r.Errors[1] | Should -BeLike '*immagine nel corpo non trovata*img/nope.webp*'
+    }
+
+    It 'accepts body embeds that exist, with encoded spaces, angle brackets, size and anchor' {
+        New-TestFile $pub 'img/città 1.jpg' | Out-Null
+        $body = "![x](img/citt%C3%A0%201.jpg)`n![x](<img/città 1.jpg>)`n![[città 1.jpg|400]]`n![[c.jpg#a]]"
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body $body
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty
+    }
+
+    It 'resolves a bare wikilink name anywhere in Publish and a markdown path relative to the note' {
+        New-TestFile $pub 'img/x.png' | Out-Null
+        New-TestNote $pub 'sub/n.md' (New-ValidFront) -Body "![[x.png]]`n![a](../img/x.png)"
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty
+    }
+
+    It 'ignores embeds inside fenced and inline code' {
+        $fence = '```'
+        $body = "${fence}`n![[nope.png]]`n![a](nope2.png)`n${fence}`nInline ``![[nope.png]]`` resta ignorato."
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body $body
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty
+    }
+
+    It 'ignores remote images' {
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body "![x](https://example.com/a.png)`n![x](data:image/png;base64,AAAA)"
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty
+    }
+
+    It 'treats uppercase extensions as images' {
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body '![[X.PNG]]'
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeLike '*X.PNG*'
+    }
+
+    It 'errors when two sources would become the same webp' {
+        'img/a.png', 'img/a.webp', 'img/b.png', 'img/b.jpg' | ForEach-Object { New-TestFile $pub $_ | Out-Null }
+        $r = Test-PublishNotes -PublishDir $pub
+        $r.Errors | Should -HaveCount 2
+        $r.Errors | ForEach-Object { $_ | Should -BeLike 'collisione:*' }
+        $r.Errors[0] | Should -BeLike '*a.png*a.webp*'
+        $r.Errors[1] | Should -BeLike '*b.jpg*b.png*'
+    }
+
     It 'reports the three required fields for a note without frontmatter' {
         New-TestNote $pub 'a.md' @()
         (Test-PublishNotes -PublishDir $pub).Errors.Count | Should -Be 3

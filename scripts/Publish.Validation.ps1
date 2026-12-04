@@ -56,6 +56,72 @@ function Get-PublishNoteFiles {
     }
 }
 
+# Image embeds in a note body: ![[name|size]] and ![alt](path "title"). Fenced and inline code are
+# stripped first, remote (http/https/data) targets are dropped, only image extensions are kept.
+function Get-NoteImageEmbeds {
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$Body = '')
+
+    $imageExt = '\.(png|jpe?g|webp|gif|svg)$'
+    $text = [regex]::Replace($Body, '(?s)(```|~~~).*?(\1|\z)', '')
+    $text = [regex]::Replace($text, '(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)', '')
+
+    $found = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($m in [regex]::Matches($text, '!\[\[([^\]]+)\]\]')) {
+        $target = (($m.Groups[1].Value -split '\|')[0] -split '#')[0].Trim()
+        if ($target -notmatch $imageExt) { continue }
+        $found.Add([pscustomobject]@{ Index = $m.Index; Kind = 'wiki'; Target = $target })
+    }
+
+    $mdPattern = '!\[[^\]]*\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+(?:"[^"]*"|''[^'']*''))?\s*\)'
+    foreach ($m in [regex]::Matches($text, $mdPattern)) {
+        $raw = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+        $target = [uri]::UnescapeDataString($raw.Trim())
+        if ($target -match '^(https?:|data:)' -or $target -notmatch $imageExt) { continue }
+        $found.Add([pscustomobject]@{ Index = $m.Index; Kind = 'md'; Target = $target })
+    }
+
+    @($found | Sort-Object Index | ForEach-Object { [pscustomobject]@{ Kind = $_.Kind; Target = $_.Target } })
+}
+
+# Full path of the file an embed points to, or $null. Never resolves outside the Publish root.
+#   wikilink without separators -> first file with that name anywhere in Publish (case-insensitive)
+#   wikilink with separators    -> relative to the Publish root
+#   markdown                    -> relative to the note's folder, then to the Publish root
+function Resolve-ImagePath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$PublishRoot,
+        [Parameter(Mandatory)][string]$NoteRel,
+        [Parameter(Mandatory)][pscustomobject]$Embed
+    )
+
+    $root = $PublishRoot.TrimEnd('\', '/')
+    $target = $Embed.Target -replace '\\', '/'
+    $sep = [IO.Path]::DirectorySeparatorChar
+
+    $inRoot = {
+        param($relBase)
+        $full = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $relBase, $target))
+        if ($full.StartsWith($root + $sep, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $full -PathType Leaf)) { $full }
+    }
+
+    if ($Embed.Kind -eq 'wiki') {
+        if ($target.Contains('/')) { return & $inRoot '' }
+        $hit = Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object {
+            $_.Name -ieq $target -and -not (($_.FullName.Substring($root.Length).TrimStart('\', '/') -split '[\\/]') | Where-Object { $script:ExcludedDirs -contains $_ })
+        } | Sort-Object FullName | Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+        return $null
+    }
+
+    $noteDir = Split-Path -Parent ($NoteRel -replace '\\', '/')
+    $path = & $inRoot $noteDir
+    if (-not $path) { $path = & $inRoot '' }
+    if ($path) { $path } else { $null }
+}
+
 function Test-PublishNotes {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PublishDir)
@@ -118,6 +184,12 @@ function Test-PublishNotes {
             }
         }
 
+        foreach ($embed in Get-NoteImageEmbeds -Body $body) {
+            if (-not (Resolve-ImagePath -PublishRoot $root -NoteRel $rel -Embed $embed)) {
+                $errors.Add("${rel}: immagine nel corpo non trovata: $($embed.Target)")
+            }
+        }
+
         $notes.Add([pscustomobject]@{
                 Path        = $rel
                 Title       = $title
@@ -126,6 +198,21 @@ function Test-PublishNotes {
                 Date        = $date
                 Pinned      = ((& $get 'pinned') -ieq 'true')
             })
+    }
+
+    # PNG/JPG sources are published as <stem>.webp next to the original: two sources (or a source and an
+    # existing .webp) with the same destination would overwrite each other.
+    $allFiles = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object {
+            -not (($_.FullName.Substring($root.Length).TrimStart('\', '/') -split '[\\/]') | Where-Object { $script:ExcludedDirs -contains $_ })
+        } | ForEach-Object { ($_.FullName.Substring($root.Length).TrimStart('\', '/')) -replace '\\', '/' } | Sort-Object)
+    $existingWebp = @{}
+    foreach ($relFile in @($allFiles | Where-Object { $_ -imatch '\.webp$' })) { $existingWebp[$relFile.ToLowerInvariant()] = $relFile }
+    $claimed = @{}
+    foreach ($relFile in @($allFiles | Where-Object { $_ -imatch '\.(png|jpe?g)$' })) {
+        $key = (($relFile -replace '\.[^./]+$', '') + '.webp').ToLowerInvariant()
+        if ($existingWebp.ContainsKey($key)) { $errors.Add("collisione: $relFile e $($existingWebp[$key]) diventerebbero lo stesso WebP") }
+        elseif ($claimed.ContainsKey($key)) { $errors.Add("collisione: $($claimed[$key]) e $relFile diventerebbero lo stesso WebP") }
+        else { $claimed[$key] = $relFile }
     }
 
     $pinned = @($notes | Where-Object { $_.Pinned })
