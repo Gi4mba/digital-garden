@@ -100,7 +100,10 @@ function Update-ImageReferences {
         [Parameter(Mandatory)][hashtable]$Converted
     )
 
-    $lookup = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Converted.Keys), [StringComparer]::OrdinalIgnoreCase)
+    # Keys are normalized the same way Resolve-ImagePath normalizes its result, so callers may pass mixed
+    # separators or dot segments.
+    $lookup = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($key in $Converted.Keys) { [void]$lookup.Add([IO.Path]::GetFullPath([string]$key)) }
     if (-not $lookup.Count) { return $Text }
     $root = $PublishRoot.TrimEnd('\', '/')
     $extPattern = '\.(png|jpe?g)$'

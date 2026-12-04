@@ -84,6 +84,12 @@ Describe 'Update-ImageReferences' {
         $out = Update-ImageReferences -Text $text -NoteRel 'n.md' -PublishRoot $script:pub -Converted $script:converted
         $out | Should -BeExactly $text
     }
+
+    It 'Update-ImageReferences accepts Converted keys that are not normalized' {
+        $converted = @{ (Join-Path $script:pub 'img/../img/p.png') = $true }
+        $out = Update-ImageReferences -Text "![[p.png]]`n![a](img/p.png)`n" -NoteRel 'n.md' -PublishRoot $script:pub -Converted $converted
+        $out | Should -BeExactly "![[p.webp]]`n![a](img/p.webp)`n"
+    }
 }
 
 Describe 'Convert-ImageToWebp' {
