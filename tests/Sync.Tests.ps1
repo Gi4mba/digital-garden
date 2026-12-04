@@ -1,5 +1,6 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '..' 'scripts' 'Publish.Validation.ps1')
+    . (Join-Path $PSScriptRoot '..' 'scripts' 'Publish.Images.ps1')
     . (Join-Path $PSScriptRoot '..' 'scripts' 'Publish.Sync.ps1')
 
     function Invoke-Git { param([string]$Dir) & git -C $Dir @args 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { throw "git $args failed in $Dir" } }
@@ -23,8 +24,8 @@ BeforeAll {
         $e
     }
     function Add-Note {
-        param($e, [string]$Rel, [string[]]$Extra = @())
-        $text = (@('---', 'title: T', 'description: D', 'image: img/c.jpg', 'date: 2026-01-01') + $Extra + @('---', 'Corpo.')) -join "`n"
+        param($e, [string]$Rel, [string[]]$Extra = @(), [string]$Image = 'img/c.jpg')
+        $text = (@('---', 'title: T', 'description: D', "image: $Image", 'date: 2026-01-01') + $Extra + @('---', 'Corpo.')) -join "`n"
         $p = Join-Path $e.Pub $Rel
         New-Item -ItemType Directory -Force (Split-Path $p) | Out-Null
         [IO.File]::WriteAllText($p, $text)
@@ -41,13 +42,20 @@ BeforeAll {
 }
 
 Describe 'Invoke-Publish' {
+    BeforeEach {
+        # Add-Note uses the cover img/c.jpg, which is now converted: no real magick in these tests.
+        Mock Test-ImageToolAvailable { $true }
+        Mock Convert-ImageToWebp { [IO.File]::WriteAllText($Destination, 'webp') }
+    }
+
     It 'publishes a valid note: mirror, commit message, push' {
         $e = New-Env
         Add-Note $e 'a.md'
         $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
         $r.Code | Should -Be 0
         Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeTrue
-        Test-Path (Join-Path $e.Repo 'content/img/c.jpg') | Should -BeTrue
+        Test-Path (Join-Path $e.Repo 'content/img/c.webp') | Should -BeTrue
+        Test-Path (Join-Path $e.Repo 'content/img/c.jpg') | Should -BeFalse
         (Get-Git $e.Repo log -1 --format=%s) | Should -Be 'publish: 1 aggiornate, 0 rimosse'
         (Get-Git $e.Remote log -1 --format=%s main) | Should -Be 'publish: 1 aggiornate, 0 rimosse'
         $r.Text | Should -BeLike '*content/a.md*'
@@ -129,7 +137,7 @@ Describe 'Invoke-Publish' {
     It 'returns code 2 and keeps the local commit when push fails' {
         $e = New-Env
         Add-Note $e 'a.md'
-        Invoke-Git $e.Repo remote set-url origin (Join-Path $e.Root 'nope.git')
+        Invoke-Git $e.Repo remote set-url --push origin (Join-Path $e.Root 'nope.git')
         $before = Get-Commits $e
         $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
         $r.Code | Should -Be 2
@@ -140,9 +148,9 @@ Describe 'Invoke-Publish' {
     It 're-running after a failed push pushes the stranded commit' {
         $e = New-Env
         Add-Note $e 'a.md'
-        Invoke-Git $e.Repo remote set-url origin (Join-Path $e.Root 'nope.git')
+        Invoke-Git $e.Repo remote set-url --push origin (Join-Path $e.Root 'nope.git')
         (Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }).Code | Should -Be 2
-        Invoke-Git $e.Repo remote set-url origin $e.Remote
+        Invoke-Git $e.Repo remote set-url --push origin $e.Remote
         $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
         $r.Code | Should -Be 0
         (Get-Git $e.Remote log -1 --format=%s main) | Should -Be 'publish: 1 aggiornate, 0 rimosse'
@@ -158,5 +166,99 @@ Describe 'Invoke-Publish' {
         $r.Text | Should -BeLike '*main*'
         Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
         Get-Commits $e | Should -Be $before
+    }
+
+    It 'publishes converted images: webp in content, notes reference webp, manifest in the same commit' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 0
+        Test-Path (Join-Path $e.Repo 'content/img/c.webp') | Should -BeTrue
+        (Get-Content (Join-Path $e.Repo 'content/a.md') -Raw) | Should -BeLike '*img/c.webp*'
+        (Get-Git $e.Repo show HEAD:scripts/image-manifest.json) | Should -BeLike '*img/c.webp*'
+    }
+
+    It 'stops with code 1 and changes nothing when magick is missing and images need converting' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        Mock Test-ImageToolAvailable { $false }
+        $before = Get-Commits $e
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 1
+        $r.Text | Should -BeLike '*winget install ImageMagick.ImageMagick*'
+        Get-Commits $e | Should -Be $before
+        Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
+    }
+
+    It 'publishes without magick when nothing needs converting' {
+        $e = New-Env
+        Remove-Item (Join-Path $e.Pub 'img/c.jpg')
+        [IO.File]::WriteAllText((Join-Path $e.Pub 'img/c.webp'), 'webp')
+        Add-Note $e 'a.md' -Image 'img/c.webp'
+        Mock Test-ImageToolAvailable { $false }
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 0
+        Test-Path (Join-Path $e.Repo 'content/img/c.webp') | Should -BeTrue
+    }
+
+    It 'pulls remote changes before mirroring' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        $other = Join-Path $e.Root 'other'
+        & git clone $e.Remote $other 2>&1 | Out-Null
+        Invoke-Git $other config user.name other
+        Invoke-Git $other config user.email o@example.com
+        Set-Content (Join-Path $other 'notes.txt') 'remote change'
+        Invoke-Git $other add -A
+        Invoke-Git $other commit -m 'remote commit'
+        Invoke-Git $other push origin main
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 0
+        $subjects = (Get-Git $e.Remote log --format=%s main) -split "`n"
+        $subjects | Should -Contain 'remote commit'
+        $subjects | Should -Contain 'publish: 1 aggiornate, 0 rimosse'
+    }
+
+    It 'returns code 2 and changes nothing when git pull fails' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        Invoke-Git $e.Repo remote set-url origin (Join-Path $e.Root 'nope.git')
+        $before = Get-Commits $e
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 2
+        $r.Text | Should -BeLike '*pull*'
+        Get-Commits $e | Should -Be $before
+        Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
+    }
+
+    It 'returns code 2 and shows git output when untracked files would be overwritten' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        $other = Join-Path $e.Root 'other'
+        & git clone $e.Remote $other 2>&1 | Out-Null
+        Invoke-Git $other config user.name other
+        Invoke-Git $other config user.email o@example.com
+        Set-Content (Join-Path $other 'content/x.md') 'remote x'
+        Invoke-Git $other add -A
+        Invoke-Git $other commit -m 'remote x'
+        Invoke-Git $other push origin main
+        Set-Content (Join-Path $e.Repo 'content/x.md') 'local x'
+        $before = Get-Commits $e
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 2
+        $r.Text | Should -BeLike '*x.md*'
+        Get-Commits $e | Should -Be $before
+    }
+
+    It '-WhatIf lists images to convert and never calls the converter' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo; WhatIf = $true }
+        $r.Code | Should -Be 0
+        $r.Text | Should -BeLike '*Immagini da convertire*'
+        $r.Text | Should -BeLike '*img/c.jpg*'
+        Should -Invoke Convert-ImageToWebp -Times 0
+        Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
+        Test-Path (Join-Path $e.Repo 'content/img') | Should -BeFalse
     }
 }

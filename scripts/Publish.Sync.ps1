@@ -43,6 +43,19 @@ function Push-Publish {
     return 0
 }
 
+# Brings the local main up to date before the manifest is read and the mirror starts. Without --autostash:
+# uncommitted changes outside content/ stop the pull and are reported, never stashed behind the user's back.
+function Update-RepoFromOrigin {
+    param([string]$RepoDir)
+    $output = & git -C $RepoDir pull --rebase 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "ERRORE: git pull --rebase fallito:"
+        foreach ($line in $output) { Write-Host "  $line" }
+        return 2
+    }
+    return 0
+}
+
 function Invoke-Publish {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([int])]
@@ -52,6 +65,8 @@ function Invoke-Publish {
     )
 
     $contentDir = Join-Path $RepoDir 'content'
+    $manifestPath = Join-Path $RepoDir 'scripts/image-manifest.json'
+    $manifestPathspec = @('content', 'scripts/image-manifest.json')
 
     try { Assert-PublishDir -PublishDir $PublishDir }
     catch { Write-Host "ERRORE: $($_.Exception.Message)"; return 1 }
@@ -64,10 +79,20 @@ function Invoke-Publish {
         return 1
     }
 
+    $images = @(Get-ConvertibleImages -PublishDir $PublishDir)
+    if ($images.Count -and -not (Test-ImageToolAvailable)) {
+        Write-Host "ERRORE: ImageMagick non trovato (comando 'magick'). Installa con: winget install ImageMagick.ImageMagick"
+        return 1
+    }
+
     if ($WhatIfPreference) {
         Write-Host "[WhatIf] Modifiche previste in content/ (nessun file toccato):"
         & robocopy $PublishDir $contentDir /MIR /L /NJH /NJS /NP /NDL @script:RobocopyFilters |
             Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  $($_.Trim())" }
+        if ($images.Count) {
+            Write-Host "[WhatIf] Immagini da convertire in WebP:"
+            $images | ForEach-Object { Write-Host "  $_" }
+        }
         return 0
     }
 
@@ -77,10 +102,27 @@ function Invoke-Publish {
         return 2
     }
 
-    Sync-PublishContent -PublishDir $PublishDir -ContentDir $contentDir
+    $rc = Update-RepoFromOrigin -RepoDir $RepoDir
+    if ($rc -ne 0) { return $rc }
 
-    & git -C $RepoDir add -A -- content 2>&1 | Out-Null
-    & git -C $RepoDir diff --cached --quiet -- content 2>&1 | Out-Null
+    $manifest = Read-ImageManifest -Path $manifestPath
+    $stagingDir = Join-Path ([IO.Path]::GetTempPath()) "publish-staging-$([guid]::NewGuid().ToString('N'))"
+    try {
+        $staging = Build-PublishStaging -PublishDir $PublishDir -StagingDir $stagingDir -ContentDir $contentDir `
+            -Manifest $manifest -RobocopyFilters $script:RobocopyFilters
+        Sync-PublishContent -PublishDir $stagingDir -ContentDir $contentDir
+    }
+    finally {
+        if (Test-Path -LiteralPath $stagingDir) { Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if ($staging.Converted.Count -or $staging.Reused.Count) {
+        Write-Host "Immagini WebP: $($staging.Converted.Count) convertite, $($staging.Reused.Count) riusate dal manifest."
+    }
+    # Written even when empty: the pathspec below must always match a file.
+    Write-ImageManifest -Path $manifestPath -Manifest $staging.Manifest
+
+    & git -C $RepoDir add -A -- @manifestPathspec 2>&1 | Out-Null
+    & git -C $RepoDir diff --cached --quiet -- @manifestPathspec 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) {
         if (-not (Test-UnpushedCommits -RepoDir $RepoDir)) { Write-Host "Nessuna modifica da pubblicare."; return 0 }
         Write-Host "Nessuna nuova modifica, ma ci sono commit non ancora inviati: li invio."
@@ -89,7 +131,7 @@ function Invoke-Publish {
         return $rc
     }
 
-    $changes = @(& git -C $RepoDir diff --cached --name-status -- content)
+    $changes = @(& git -C $RepoDir diff --cached --name-status -- @manifestPathspec)
     Write-Host "File che diventano pubblici:"
     $changes | ForEach-Object { Write-Host "  $_" }
 
@@ -97,7 +139,7 @@ function Invoke-Publish {
     $removed = @($changes | Where-Object { $_ -match '^D\t.*\.md$' }).Count
     $message = "publish: $updated aggiornate, $removed rimosse"
 
-    & git -C $RepoDir commit -m $message -- content 2>&1 | Out-Null
+    & git -C $RepoDir commit -m $message -- @manifestPathspec 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-Host "ERRORE: git commit fallito."; return 2 }
 
     $rc = Push-Publish -RepoDir $RepoDir

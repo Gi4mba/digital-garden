@@ -6,6 +6,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'Publish.Validation.ps1')
+. (Join-Path $PSScriptRoot 'Publish.Images.ps1')
 . (Join-Path $PSScriptRoot 'Publish.Sync.ps1')
 
 if (-not $PublishDir) {
