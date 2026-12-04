@@ -170,6 +170,128 @@ export const GARDEN_CSS = `
   text-decoration-thickness: 2px;
 }
 
+/* Rhythm between sections: a rule is the break, so the heading after it needs less air. */
+.page[data-frame="garden"] .markdown-rendered hr {
+  margin: 3rem 0 0;
+}
+.page[data-frame="garden"] .markdown-rendered hr + :is(h2, h3) {
+  margin-top: 2.25rem;
+}
+.page[data-frame="garden"] .markdown-rendered :is(h2, h3) + :is(ul, ol, p) {
+  margin-top: 0;
+}
+.page[data-frame="garden"] .markdown-rendered > :first-child {
+  margin-top: 0;
+}
+.page[data-frame="garden"] .markdown-rendered :where(img, figure) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 2rem auto 1.5rem;
+  border-radius: 4px;
+}
+.page[data-frame="garden"] .markdown-rendered :where(ul, ol) ul,
+.page[data-frame="garden"] .markdown-rendered :where(ul, ol) ol {
+  margin: 0.4em 0 0;
+}
+
+/* Related notes and Sources: closing sections, not part of the argument. */
+.page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+  color: var(--darkgray);
+}
+.page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) .callout-icon {
+  display: none;
+}
+.page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) .callout-title {
+  padding: 0;
+  margin: 0 0 0.9rem;
+  color: var(--gray);
+  font-family: var(--headerFont);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) .callout-title-inner,
+.page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) .callout-title p {
+  margin: 0;
+  color: var(--gray);
+}
+.page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) .callout-content {
+  padding: 0;
+}
+
+/* Related notes read as navigation: one button per note. */
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] {
+  margin-top: 4rem;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] li {
+  margin: 0;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--lightgray);
+  border-radius: 8px;
+  color: var(--dark);
+  font-family: var(--headerFont);
+  font-size: 0.95rem;
+  line-height: 1.3;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] a::after {
+  content: "\\2192";
+  color: var(--secondary);
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] a:hover {
+  border-color: var(--secondary);
+  background: var(--highlight);
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="related"] a:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 2px;
+}
+
+/* Sources: small, grey, at the end of the note. */
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="sources"] {
+  margin-top: 3rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--lightgray);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="sources"] ol {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="sources"] li + li {
+  margin-top: 0.35em;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="sources"] a {
+  color: var(--gray);
+  overflow-wrap: anywhere;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="sources"] a:hover {
+  color: var(--secondary);
+}
+
 /* Footer with the thread divider */
 .page[data-frame="garden"] footer[data-role="site-footer"] {
   margin-top: 4rem;
