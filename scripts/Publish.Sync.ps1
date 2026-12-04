@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 
 # robocopy options shared by the real mirror and the -WhatIf listing.
 # index.md is repo-owned (the home page) and must survive /MIR purging.
+# Keep /XF last: the -WhatIf listing appends more file names to the same list.
 $script:RobocopyFilters = @('/XD', '.obsidian', '.trash', '/XF', 'index.md', 'desktop.ini', 'Thumbs.db')
 
 function Assert-PublishDir {
@@ -43,11 +44,33 @@ function Push-Publish {
     return 0
 }
 
-# Brings the local main up to date before the manifest is read and the mirror starts. Without --autostash:
-# uncommitted changes outside content/ stop the pull and are reported, never stashed behind the user's back.
-# A pull that stops on a conflict is rolled back, so a failed pull never leaves the repo mid-rebase.
+# Brings the local main up to date before the manifest is read and the mirror starts.
+# content/ and scripts/image-manifest.json are generated from Publish, so local edits there are set aside in
+# a git stash (kept, never dropped) and the mirror regenerates them. Uncommitted changes anywhere else stop
+# the pull and are reported, never stashed behind the user's back (no --autostash).
+# A pull that fails is rolled back (rebase aborted, stash restored), so a failed pull leaves the repo as it was.
 function Update-RepoFromOrigin {
     param([string]$RepoDir)
+
+    $stashed = $false
+    $generated = @(& git -C $RepoDir status --porcelain -- content scripts/image-manifest.json 2>$null)
+    if ($generated.Count) {
+        # A pathspec that matches nothing makes 'git stash push' fatal, so the manifest is added only if it exists.
+        $paths = @('content')
+        $manifestKnown = (Test-Path -LiteralPath (Join-Path $RepoDir 'scripts/image-manifest.json')) -or
+            [bool](& git -C $RepoDir ls-files -- scripts/image-manifest.json 2>$null)
+        if ($manifestKnown) { $paths += 'scripts/image-manifest.json' }
+        $before = & git -C $RepoDir rev-parse -q --verify refs/stash 2>$null
+        $stashOutput = & git -C $RepoDir stash push -q -u -m 'publish: modifiche locali in content/' -- @paths 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "ERRORE: git stash fallito:"
+            foreach ($line in $stashOutput) { Write-Host "  $line" }
+            return 2
+        }
+        $after = & git -C $RepoDir rev-parse -q --verify refs/stash 2>$null
+        $stashed = "$after" -ne "$before"
+    }
+
     $output = & git -C $RepoDir pull --rebase 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERRORE: git pull --rebase fallito:"
@@ -62,8 +85,16 @@ function Update-RepoFromOrigin {
         if ($inProgress -contains $true) {
             & git -C $RepoDir rebase --abort 2>&1 | Out-Null
             Write-Host "Rebase annullato: il repo e' tornato com'era prima del pull."
+            Write-Host "content/ e scripts/image-manifest.json si rigenerano da Publish: risolvi il conflitto tenendo la versione remota di quei file e rilancia lo script."
+        }
+        if ($stashed) {
+            & git -C $RepoDir stash pop -q 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Host "AVVISO: impossibile ripristinare le modifiche locali: sono nel git stash ('git stash list')." }
         }
         return 2
+    }
+    if ($stashed) {
+        Write-Host "Modifiche locali in content/ messe da parte in git stash: il mirror rigenera content/ da Publish."
     }
     return 0
 }
@@ -92,17 +123,33 @@ function Invoke-Publish {
     }
 
     $images = @(Get-ConvertibleImages -PublishDir $PublishDir)
-    if ($images.Count -and -not (Test-ImageToolAvailable)) {
-        Write-Host "ERRORE: ImageMagick non trovato (comando 'magick'). Installa con: winget install ImageMagick.ImageMagick"
-        return 1
+    if ($images.Count) {
+        # Before the tool check and the -WhatIf branch: a dry run reports it too, and nothing is touched.
+        $unconverted = @(Get-UnconvertedImageReferences -PublishDir $PublishDir)
+        if ($unconverted.Count) {
+            foreach ($e in $unconverted) { Write-Host "ERRORE: $e" }
+            Write-Host "Pubblicazione annullata: correggi gli errori sopra."
+            return 1
+        }
+        if (-not (Test-ImageToolAvailable)) {
+            Write-Host "ERRORE: ImageMagick non trovato (comando 'magick'). Installa con: winget install ImageMagick.ImageMagick"
+            return 1
+        }
     }
 
     if ($WhatIfPreference) {
+        # The listing compares Publish with content/, where images are WebP: leave the originals and the
+        # converted names out (/XF also keeps them out of the EXTRA list). One /XF list: robocopy takes
+        # several names after a single /XF, and $script:RobocopyFilters ends with it.
+        $listFilters = @($script:RobocopyFilters)
+        if ($images.Count) {
+            $listFilters += @('*.png', '*.jpg', '*.jpeg') + @($images | ForEach-Object { [IO.Path]::GetFileName([IO.Path]::ChangeExtension($_, '.webp')) })
+        }
         Write-Host "[WhatIf] Modifiche previste in content/ (nessun file toccato):"
-        & robocopy $PublishDir $contentDir /MIR /L /NJH /NJS /NP /NDL @script:RobocopyFilters |
+        & robocopy $PublishDir $contentDir /MIR /L /NJH /NJS /NP /NDL @listFilters |
             Where-Object { $_.Trim() } | ForEach-Object { Write-Host "  $($_.Trim())" }
         if ($images.Count) {
-            Write-Host "[WhatIf] Immagini da convertire in WebP:"
+            Write-Host "[WhatIf] Immagini pubblicate come WebP (convertite, o riusate se invariate):"
             $images | ForEach-Object { Write-Host "  $_" }
         }
         return 0

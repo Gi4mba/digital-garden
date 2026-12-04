@@ -90,6 +90,19 @@ Describe 'Update-ImageReferences' {
         $out = Update-ImageReferences -Text "![[p.png]]`n![a](img/p.png)`n" -NoteRel 'n.md' -PublishRoot $script:pub -Converted $converted
         $out | Should -BeExactly "![[p.webp]]`n![a](img/p.webp)`n"
     }
+
+    It 'Update-ImageReferences rewrites the table form of an alias (\|) and keeps the backslash' {
+        $out = Update-ImageReferences -Text '| ![[p.png\|300]] | x |' -NoteRel 'n.md' -PublishRoot $script:pub -Converted $script:converted
+        $out | Should -BeExactly '| ![[p.webp\|300]] | x |'
+    }
+
+    It 'Update-ImageReferences rewrites a %-encoded markdown target and a CRLF frontmatter image' {
+        New-TestFile $script:pub 'img/my pic.png' | Out-Null
+        $converted = @{ (Join-Path $script:pub 'img/my pic.png') = $true; (Join-Path $script:pub 'img/p.png') = $true }
+        $text = "---`r`ntitle: T`r`nimage: img/p.png`r`n---`r`n![x](img/my%20pic.png)`r`n"
+        $out = Update-ImageReferences -Text $text -NoteRel 'n.md' -PublishRoot $script:pub -Converted $converted
+        $out | Should -BeExactly "---`r`ntitle: T`r`nimage: img/p.webp`r`n---`r`n![x](img/my%20pic.webp)`r`n"
+    }
 }
 
 Describe 'Convert-ImageToWebp' {
@@ -263,5 +276,49 @@ Describe 'Build-PublishStaging' {
         Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest @{} -RobocopyFilters $script:filters | Out-Null
 
         @(& $snapshot) | Should -Be $before
+    }
+}
+
+Describe 'Get-UnconvertedImageReferences' {
+    BeforeEach {
+        $script:pub = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        New-TestFile $script:pub 'img/a.png' | Out-Null
+        New-TestFile $script:pub 'img/my pic.jpg' | Out-Null
+    }
+
+    It 'returns nothing when there are no convertible images' {
+        $pub = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        New-TestFile $pub 'n.md' "<img src=`"img/a.png`">" | Out-Null
+        @(Get-UnconvertedImageReferences -PublishDir $pub) | Should -HaveCount 0
+    }
+
+    It 'reports no false positive for references the rewrite handles, and for code' {
+        $fence = '```'
+        $body = @(
+            '---', 'title: T', 'image: img/a.png', '---',
+            '![[a.png]]', '![](img/a.png)', '![a](<img/my pic.jpg>)', '![x](img/my%20pic.jpg "t")',
+            '| ![[a.png\|300]] | x |', '![[a.png|300]]', '![[a.png#h]]',
+            "${fence}html", '<img src="img/a.png">', $fence, 'Inline `<img src="img/a.png">` ok.'
+        ) -join "`n"
+        New-TestFile $script:pub 'n.md' $body | Out-Null
+        @(Get-UnconvertedImageReferences -PublishDir $script:pub) | Should -HaveCount 0
+    }
+
+    It 'reports <img>, a link with ? or #, and a link without !' -ForEach @(
+        @{ Body = '<img src="img/a.png">'; Leaf = 'a.png' }
+        @{ Body = '![x](img/a.png?raw=1)'; Leaf = 'a.png' }
+        @{ Body = '![x](img/a.png#frag)'; Leaf = 'a.png' }
+        @{ Body = '[x](img/a.png)'; Leaf = 'a.png' }
+        @{ Body = '<img src="img/my%20pic.jpg">'; Leaf = 'my pic.jpg' }
+    ) {
+        New-TestFile $script:pub 'n.md' "---`ntitle: T`n---`n$Body`n" | Out-Null
+        $r = @(Get-UnconvertedImageReferences -PublishDir $script:pub)
+        $r | Should -HaveCount 1
+        $r[0] | Should -BeLike "n.md: riferimento a '$Leaf' in una forma che non diventa WebP*"
+    }
+
+    It 'does not match a longer file name' {
+        New-TestFile $script:pub 'n.md' 'See data.png and a.png.bak' | Out-Null
+        @(Get-UnconvertedImageReferences -PublishDir $script:pub) | Should -HaveCount 0
     }
 }

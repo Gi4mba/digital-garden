@@ -168,6 +168,36 @@ Describe 'Test-PublishNotes' {
         (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty
     }
 
+    It 'does not let a stray inline fence in prose mask later embeds' {
+        $fence = '```'
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body "Use $fence inline`n![[missing.png]]"
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeLike '*immagine nel corpo non trovata*missing.png*'
+    }
+
+    It 'still masks tilde fences and fences indented up to 3 spaces' {
+        $fence = '```'
+        $body = "~~~`n![[nope.png]]`n~~~`n   ${fence}md`n![[nope2.png]]`n   ${fence}"
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body $body
+        (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty
+    }
+
+    It 'resolves the table form of an aliased embed (\|)' {
+        New-TestFile $pub 'img/x.png' | Out-Null
+        New-TestNote $pub 'a.md' (New-ValidFront) -Body '| ![[x.png\|300]] | ![[nope.png\|300]] |'
+        $r = Test-PublishNotes -PublishDir $pub
+        $r.Errors | Should -HaveCount 1
+        $r.Errors[0] | Should -BeLike '*nope.png*'
+        $r.Errors[0] | Should -Not -BeLike '*\*'
+    }
+
+    It 'finds a shortest-path markdown link by file name anywhere in Publish' {
+        New-TestFile $pub 'img/Pasted image x.png' | Out-Null
+        New-TestNote $pub 'sub/n.md' (New-ValidFront) -Body "![](Pasted%20image%20x.png)`n![](Pasted%20image%20y.png)"
+        $r = Test-PublishNotes -PublishDir $pub
+        $r.Errors | Should -HaveCount 1
+        $r.Errors[0] | Should -BeLike '*Pasted image y.png*'
+    }
+
     It 'ignores remote images' {
         New-TestNote $pub 'a.md' (New-ValidFront) -Body "![x](https://example.com/a.png)`n![x](data:image/png;base64,AAAA)"
         (Test-PublishNotes -PublishDir $pub).Errors | Should -BeNullOrEmpty

@@ -238,15 +238,15 @@ Describe 'Invoke-Publish' {
         & git clone $e.Remote $other 2>&1 | Out-Null
         Invoke-Git $other config user.name other
         Invoke-Git $other config user.email o@example.com
-        Set-Content (Join-Path $other 'content/x.md') 'remote x'
+        Set-Content (Join-Path $other 'notes.txt') 'remote notes'
         Invoke-Git $other add -A
-        Invoke-Git $other commit -m 'remote x'
+        Invoke-Git $other commit -m 'remote notes'
         Invoke-Git $other push origin main
-        Set-Content (Join-Path $e.Repo 'content/x.md') 'local x'
+        Set-Content (Join-Path $e.Repo 'notes.txt') 'local notes'
         $before = Get-Commits $e
         $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
         $r.Code | Should -Be 2
-        $r.Text | Should -BeLike '*x.md*'
+        $r.Text | Should -BeLike '*notes.txt*'
         Get-Commits $e | Should -Be $before
     }
 
@@ -255,7 +255,7 @@ Describe 'Invoke-Publish' {
         Add-Note $e 'a.md'
         $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo; WhatIf = $true }
         $r.Code | Should -Be 0
-        $r.Text | Should -BeLike '*Immagini da convertire*'
+        $r.Text | Should -BeLike '*Immagini pubblicate come WebP*'
         $r.Text | Should -BeLike '*img/c.jpg*'
         Should -Invoke Convert-ImageToWebp -Times 0
         Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
@@ -288,6 +288,94 @@ Describe 'Invoke-Publish' {
         Test-Path (Join-Path $e.Repo '.git/rebase-apply') | Should -BeFalse
         Get-Git $e.Repo rev-parse HEAD | Should -Be $headBefore
         $r.Text | Should -BeLike '*Rebase annullato*'
+    }
+
+    It 'stashes local changes in content/ and still pulls and publishes' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        $other = Join-Path $e.Root 'other'
+        & git clone $e.Remote $other 2>&1 | Out-Null
+        Invoke-Git $other config user.name other
+        Invoke-Git $other config user.email o@example.com
+        Set-Content (Join-Path $other 'notes.txt') 'remote change'
+        Invoke-Git $other add -A
+        Invoke-Git $other commit -m 'remote commit'
+        Invoke-Git $other push origin main
+        Add-Content (Join-Path $e.Repo 'content/index.md') 'edited by hand'
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 0
+        @((Get-Git $e.Repo stash list) -split "`n" | Where-Object { $_ }) | Should -HaveCount 1
+        $r.Text | Should -BeLike '*git stash*'
+        (Get-Git $e.Remote log --format=%s main) -split "`n" | Should -Contain 'remote commit'
+    }
+
+    It 'stops with code 2 and restores the stash when a change outside content/ blocks the pull' {
+        $e = New-Env
+        Set-Content (Join-Path $e.Repo 'notes.txt') 'v1'
+        Invoke-Git $e.Repo add -A
+        Invoke-Git $e.Repo commit -m 'add notes'
+        Invoke-Git $e.Repo push origin main
+        Add-Note $e 'a.md'
+        $other = Join-Path $e.Root 'other'
+        & git clone $e.Remote $other 2>&1 | Out-Null
+        Invoke-Git $other config user.name other
+        Invoke-Git $other config user.email o@example.com
+        Set-Content (Join-Path $other 'notes.txt') 'remote v2'
+        Invoke-Git $other add -A
+        Invoke-Git $other commit -m 'remote notes'
+        Invoke-Git $other push origin main
+        Set-Content (Join-Path $e.Repo 'notes.txt') 'local v1 edited'
+        Add-Content (Join-Path $e.Repo 'content/index.md') 'edited by hand'
+        $statusBefore = Get-Git $e.Repo status --porcelain
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 2
+        Get-Git $e.Repo status --porcelain | Should -Be $statusBefore
+        @((Get-Git $e.Repo stash list) -split "`n" | Where-Object { $_ }) | Should -HaveCount 0
+    }
+
+    It 'refuses a <img> reference to a converted image: code 1, error names the file, nothing written' {
+        $e = New-Env
+        Add-Note $e 'a.md' -Extra @('tags: x')
+        Add-Content (Join-Path $e.Pub 'a.md') '<img src="img/c.jpg">'
+        $before = Get-Commits $e
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 1
+        $r.Text | Should -BeLike '*c.jpg*'
+        $r.Text | Should -BeLike '*Pubblicazione annullata*'
+        Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
+        Get-Commits $e | Should -Be $before
+    }
+
+    It 'reports the same error in -WhatIf, before the magick check' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        Add-Content (Join-Path $e.Pub 'a.md') '<img src="img/c.jpg">'
+        Mock Test-ImageToolAvailable { $false }
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo; WhatIf = $true }
+        $r.Code | Should -Be 1
+        $r.Text | Should -BeLike '*c.jpg*'
+        $r.Text | Should -Not -BeLike '*winget*'
+    }
+
+    It '-WhatIf after a publish does not list converted images as new or extra' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        (Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }).Code | Should -Be 0
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo; WhatIf = $true }
+        $r.Code | Should -Be 0
+        $r.Text | Should -Not -BeLike '*EXTRA*'
+        $r.Text | Should -Not -BeLike '*New File*c.jpg*'
+        $r.Text | Should -BeLike '*img/c.jpg*'
+    }
+
+    It 'does not call the converter on a second run over an unchanged repo' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        (Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }).Code | Should -Be 0
+        Should -Invoke Convert-ImageToWebp -Times 1 -Exactly
+        # The count is cumulative: still 1 after the second run means no further conversion happened.
+        (Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }).Code | Should -Be 0
+        Should -Invoke Convert-ImageToWebp -Times 1 -Exactly
     }
 
     It 'returns code 2 with the error message and no commit when the converter throws' {

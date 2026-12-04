@@ -110,7 +110,7 @@ function Update-ImageReferences {
     $edits = [System.Collections.Generic.List[object]]::new()
 
     # Frontmatter cover: resolved from the Publish root, like Test-PublishNotes does.
-    $fm = [regex]::Match($Text, '\A﻿?---[ \t]*\r?\n(?<fm>.*?)\r?\n---[ \t]*(?:\r?\n|\z)', 'Singleline')
+    $fm = [regex]::Match($Text, '\A\uFEFF?---[ \t]*\r?\n(?<fm>.*?)\r?\n---[ \t]*(?:\r?\n|\z)', 'Singleline')
     if ($fm.Success) {
         $block = $fm.Groups['fm']
         $line = [regex]::Match($block.Value, '(?im)^image[ \t]*:[ \t]*(?<q>["'']?)(?<v>[^\r\n]*?)\k<q>[ \t]*\r?$')
@@ -238,4 +238,47 @@ function Build-PublishStaging {
         Reused    = [string[]]$reused.ToArray()
         Manifest  = $newManifest
     }
+}
+
+# Safety net for Invoke-Publish: PNG/JPG originals are dropped from the staged copy, so a reference the
+# parser does not recognise (<img>, a link with ? or # after the extension, a link without !) would be
+# published broken. Runs the same rewrite the staging step does and reports every note that still names a
+# convertible image afterwards. Returns one message per (note, image name); empty when all is well.
+function Get-UnconvertedImageReferences {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][string]$PublishDir)
+
+    $root = (Resolve-Path -LiteralPath $PublishDir).Path.TrimEnd('\', '/')
+    $images = @(Get-ConvertibleImages -PublishDir $root)
+    if (-not $images.Count) { return @() }
+
+    # Same key convention as Build-PublishStaging.
+    $converted = @{}
+    foreach ($rel in $images) { $converted[[IO.Path]::GetFullPath((Join-Path $root $rel))] = $true }
+
+    # Distinct leaf names, each as a pattern: the name must stand alone between reference delimiters, so
+    # 'a.png' does not match inside 'data.png' or after the rewrite to 'a.webp'. A space may be %20.
+    $patterns = foreach ($leaf in @($images | ForEach-Object { ($_ -split '/')[-1] } | Sort-Object -Unique)) {
+        [pscustomobject]@{
+            Leaf  = $leaf
+            Regex = [regex]::new(
+                '(?i)(?<=^|[\s/\[\(<"''=|])' + ([regex]::Escape($leaf) -replace '\\ ', '(?: |%20)') + '(?=$|[\s\]\)>"''|#?\\])')
+        }
+    }
+
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $messages = [System.Collections.Generic.List[string]]::new()
+    foreach ($note in @(Get-PublishNoteFiles -PublishDir $root)) {
+        $noteRel = $note.FullName.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/'
+        $text = $utf8.GetString([IO.File]::ReadAllBytes($note.FullName))
+        $updated = Update-ImageReferences -Text $text -NoteRel $noteRel -PublishRoot $root -Converted $converted
+        $masked = Hide-CodeSpans -Text $updated
+        foreach ($p in $patterns) {
+            if ($p.Regex.IsMatch($masked)) {
+                $messages.Add("${noteRel}: riferimento a '$($p.Leaf)' in una forma che non diventa WebP (es. <img>, link con # o ?, link senza !): il sito mostrerebbe un'immagine rotta. Usa ![[...]] o ![](...)")
+            }
+        }
+    }
+    [string[]]$messages.ToArray()
 }

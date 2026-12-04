@@ -63,7 +63,8 @@ function Hide-CodeSpans {
     param([AllowEmptyString()][string]$Text = '')
 
     $blank = { param($m) [regex]::Replace($m.Value, '[^\r\n]', ' ') }
-    $masked = [regex]::Replace($Text, '(?s)(```|~~~).*?(\1|\z)', $blank)
+    # Fences only count at the start of a line (up to 3 spaces of indent): an inline ``` in prose is not one.
+    $masked = [regex]::Replace($Text, '(?ms)^[ \t]{0,3}(```|~~~).*?(^[ \t]{0,3}\1|\z)', $blank)
     [regex]::Replace($masked, '(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)', $blank)
 }
 
@@ -80,7 +81,8 @@ function Get-NoteImageEmbeds {
     $found = [System.Collections.Generic.List[object]]::new()
 
     foreach ($m in [regex]::Matches($text, '!\[\[([^\]]+)\]\]')) {
-        $part = (($m.Groups[1].Value -split '\|')[0] -split '#')[0]
+        # '\|' is the table form of the alias separator: the backslash is not part of the target.
+        $part = (($m.Groups[1].Value -split '\\?\|')[0] -split '#')[0]
         $target = $part.Trim()
         if ($target -notmatch $imageExt) { continue }
         $end = $m.Groups[1].Index + ($part.Length - $part.TrimStart().Length) + $target.Length
@@ -102,7 +104,8 @@ function Get-NoteImageEmbeds {
 # Full path of the file an embed points to, or $null. Never resolves outside the Publish root.
 #   wikilink without separators -> first file with that name anywhere in Publish (case-insensitive)
 #   wikilink with separators    -> relative to the Publish root
-#   markdown                    -> relative to the note's folder, then to the Publish root
+#   markdown                    -> relative to the note's folder, then to the Publish root, then (bare
+#                                  file name) by name anywhere in Publish like a wikilink
 function Resolve-ImagePath {
     [CmdletBinding()]
     param(
@@ -133,7 +136,10 @@ function Resolve-ImagePath {
     $noteDir = Split-Path -Parent ($NoteRel -replace '\\', '/')
     $path = & $inRoot $noteDir
     if (-not $path) { $path = & $inRoot '' }
-    if ($path) { $path } else { $null }
+    if ($path) { return $path }
+    # Shortest-path links (![](Pasted%20image%20x.png)) name the file only: search by name like a wikilink.
+    if (-not $target.Contains('/')) { return Resolve-ImagePath -PublishRoot $root -NoteRel $NoteRel -Embed ([pscustomobject]@{ Kind = 'wiki'; Target = $target; ExtIndex = 0 }) }
+    $null
 }
 
 function Test-PublishNotes {
@@ -189,7 +195,7 @@ function Test-PublishNotes {
 
         $body = [IO.File]::ReadAllText($f.FullName)
         foreach ($m in [regex]::Matches($body, '(?<!!)\[\[([^\]]+)\]\]')) {
-            $target = ($m.Groups[1].Value -split '\|')[0]
+            $target = ($m.Groups[1].Value -split '\\?\|')[0]
             $target = ($target -split '#')[0].Trim()
             if ($target -eq '') { continue }
             $leaf = ($target -split '[\\/]')[-1].ToLowerInvariant()
