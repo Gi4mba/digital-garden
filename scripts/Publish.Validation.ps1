@@ -56,33 +56,47 @@ function Get-PublishNoteFiles {
     }
 }
 
+# The text with fenced and inline code blanked to spaces of the same length (line breaks are kept), so
+# offsets found in the result are valid offsets in the original text.
+function Hide-CodeSpans {
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$Text = '')
+
+    $blank = { param($m) [regex]::Replace($m.Value, '[^\r\n]', ' ') }
+    $masked = [regex]::Replace($Text, '(?s)(```|~~~).*?(\1|\z)', $blank)
+    [regex]::Replace($masked, '(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)', $blank)
+}
+
 # Image embeds in a note body: ![[name|size]] and ![alt](path "title"). Fenced and inline code are
-# stripped first, remote (http/https/data) targets are dropped, only image extensions are kept.
+# ignored, remote (http/https/data) targets are dropped, only image extensions are kept.
+# ExtIndex is the offset of the target's extension (dot included) in $Body.
 function Get-NoteImageEmbeds {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$Body = '')
 
     $imageExt = '\.(png|jpe?g|webp|gif|svg)$'
-    $text = [regex]::Replace($Body, '(?s)(```|~~~).*?(\1|\z)', '')
-    $text = [regex]::Replace($text, '(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)', '')
+    $text = Hide-CodeSpans -Text $Body
 
     $found = [System.Collections.Generic.List[object]]::new()
 
     foreach ($m in [regex]::Matches($text, '!\[\[([^\]]+)\]\]')) {
-        $target = (($m.Groups[1].Value -split '\|')[0] -split '#')[0].Trim()
+        $part = (($m.Groups[1].Value -split '\|')[0] -split '#')[0]
+        $target = $part.Trim()
         if ($target -notmatch $imageExt) { continue }
-        $found.Add([pscustomobject]@{ Index = $m.Index; Kind = 'wiki'; Target = $target })
+        $end = $m.Groups[1].Index + ($part.Length - $part.TrimStart().Length) + $target.Length
+        $found.Add([pscustomobject]@{ Index = $m.Index; Kind = 'wiki'; Target = $target; ExtIndex = $end - ($target.Length - $target.LastIndexOf('.')) })
     }
 
     $mdPattern = '!\[[^\]]*\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+(?:"[^"]*"|''[^'']*''))?\s*\)'
     foreach ($m in [regex]::Matches($text, $mdPattern)) {
-        $raw = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
-        $target = [uri]::UnescapeDataString($raw.Trim())
+        $group = if ($m.Groups[1].Success) { $m.Groups[1] } else { $m.Groups[2] }
+        $target = [uri]::UnescapeDataString($group.Value.Trim())
         if ($target -match '^(https?:|data:)' -or $target -notmatch $imageExt) { continue }
-        $found.Add([pscustomobject]@{ Index = $m.Index; Kind = 'md'; Target = $target })
+        $end = $group.Index + ($group.Value.Length - $group.Value.TrimStart().Length) + $group.Value.Trim().Length
+        $found.Add([pscustomobject]@{ Index = $m.Index; Kind = 'md'; Target = $target; ExtIndex = $end - ($target.Length - $target.LastIndexOf('.')) })
     }
 
-    @($found | Sort-Object Index | ForEach-Object { [pscustomobject]@{ Kind = $_.Kind; Target = $_.Target } })
+    @($found | Sort-Object Index | ForEach-Object { [pscustomobject]@{ Kind = $_.Kind; Target = $_.Target; ExtIndex = $_.ExtIndex } })
 }
 
 # Full path of the file an embed points to, or $null. Never resolves outside the Publish root.
