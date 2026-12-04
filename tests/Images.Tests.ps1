@@ -105,3 +105,163 @@ Describe 'Convert-ImageToWebp' {
         [Text.Encoding]::ASCII.GetString($head[8..11]) | Should -Be 'WEBP'
     }
 }
+
+Describe 'Get-ConvertibleImages' {
+    It 'lists png, jpg and jpeg with relative / paths and skips .obsidian and .trash' {
+        $pub = Join-Path $TestDrive 'convertible'
+        foreach ($rel in 'img/a.png', 'img/b.JPG', 'c.jpeg', 'img/d.webp', 'img/e.gif', 'img/f.svg', '.obsidian/x.png', '.trash/y.jpg') {
+            New-TestFile $pub $rel | Out-Null
+        }
+        @(Get-ConvertibleImages -PublishDir $pub) | Should -Be @('c.jpeg', 'img/a.png', 'img/b.JPG')
+    }
+}
+
+Describe 'Build-PublishStaging' {
+    BeforeAll {
+        $script:filters = @('/XD', '.obsidian', '.trash', '/XF', 'index.md', 'desktop.ini', 'Thumbs.db')
+        function New-StagingCase {
+            param([string]$Name)
+            $root = Join-Path $TestDrive $Name
+            [pscustomobject]@{
+                Pub     = Join-Path $root 'Publish'
+                Staging = Join-Path $root 'staging'
+                Content = Join-Path $root 'content'
+            }
+        }
+        function Get-Sha256 { param([string]$Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    }
+
+    BeforeEach {
+        Mock Convert-ImageToWebp { [IO.File]::WriteAllText($Destination, 'webp') }
+    }
+
+    It 'converts png and jpg to webp in staging, removes the originals and rewrites the notes' {
+        $c = New-StagingCase 'convert'
+        New-TestFile $c.Pub 'img/a.png' 'PNG' | Out-Null
+        New-TestFile $c.Pub 'img/b.jpg' 'JPG' | Out-Null
+        New-TestFile $c.Pub 'n.md' "---`ntitle: T`nimage: img/a.png`n---`n![x](img/b.jpg)`n![[a.png|300]]`n" | Out-Null
+
+        $r = Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest @{} -RobocopyFilters $script:filters
+
+        @($r.Converted).Count | Should -Be 2
+        Join-Path $c.Staging 'img/a.webp' | Should -Exist
+        Join-Path $c.Staging 'img/b.webp' | Should -Exist
+        Join-Path $c.Staging 'img/a.png' | Should -Not -Exist
+        Join-Path $c.Staging 'img/b.jpg' | Should -Not -Exist
+        [IO.File]::ReadAllText((Join-Path $c.Staging 'n.md')) |
+            Should -BeExactly "---`ntitle: T`nimage: img/a.webp`n---`n![x](img/b.webp)`n![[a.webp|300]]`n"
+        $r.Manifest['img/a.webp'].sha256 | Should -Be (Get-Sha256 (Join-Path $c.Pub 'img/a.png'))
+        $r.Manifest['img/a.webp'].params | Should -Be 'webp-lossless-1600'
+        $r.Manifest['img/b.webp'].params | Should -Be 'webp-q80-1600'
+    }
+
+    It 'passes webp, gif and svg through untouched and never calls the converter' {
+        $c = New-StagingCase 'passthrough'
+        New-TestFile $c.Pub 'img/x.webp' | Out-Null
+        New-TestFile $c.Pub 'img/g.gif' | Out-Null
+        New-TestFile $c.Pub 'img/s.svg' | Out-Null
+        $note = "---`ntitle: Known and unknown threats to Bitcoin`n---`n![alt](img/x.webp)`n![g](img/g.gif)`n![[s.svg]]`n"
+        New-TestFile $c.Pub 'Known and unknown threats to Bitcoin.md' $note | Out-Null
+
+        $r = Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest @{} -RobocopyFilters $script:filters
+
+        Should -Invoke Convert-ImageToWebp -Times 0 -Exactly
+        [IO.File]::ReadAllText((Join-Path $c.Staging 'Known and unknown threats to Bitcoin.md')) | Should -BeExactly $note
+        @($r.Converted).Count | Should -Be 0
+        $r.Manifest.Count | Should -Be 0
+    }
+
+    It 'reuses the webp from content when hash and params match' {
+        $c = New-StagingCase 'reuse'
+        $png = New-TestFile $c.Pub 'img/a.png' 'PNG'
+        New-TestFile $c.Pub 'n.md' "![[a.png]]`n" | Out-Null
+        New-TestFile $c.Content 'img/a.webp' 'cached-bytes' | Out-Null
+        $manifest = @{ 'img/a.webp' = @{ sha256 = (Get-Sha256 $png); params = 'webp-lossless-1600' } }
+
+        $r = Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest $manifest -RobocopyFilters $script:filters
+
+        @($r.Reused) | Should -Be @('img/a.png')
+        @($r.Converted).Count | Should -Be 0
+        Should -Invoke Convert-ImageToWebp -Times 0 -Exactly
+        [IO.File]::ReadAllText((Join-Path $c.Staging 'img/a.webp')) | Should -BeExactly 'cached-bytes'
+        [IO.File]::ReadAllText((Join-Path $c.Staging 'n.md')) | Should -BeExactly "![[a.webp]]`n"
+    }
+
+    It 'reconverts when the source hash or the params change' -ForEach @(
+        @{ Why = 'hash'; Sha = 'deadbeef'; Params = 'webp-lossless-1600' }
+        @{ Why = 'params'; Sha = $null; Params = 'webp-q80-1600' }
+    ) {
+        $c = New-StagingCase "reconvert-$Why"
+        $png = New-TestFile $c.Pub 'img/a.png' 'PNG'
+        New-TestFile $c.Pub 'n.md' "![[a.png]]`n" | Out-Null
+        New-TestFile $c.Content 'img/a.webp' 'cached-bytes' | Out-Null
+        $entrySha = if ($Sha) { $Sha } else { Get-Sha256 $png }
+        $manifest = @{ 'img/a.webp' = @{ sha256 = $entrySha; params = $Params } }
+
+        $r = Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest $manifest -RobocopyFilters $script:filters
+
+        Should -Invoke Convert-ImageToWebp -Times 1 -Exactly
+        @($r.Converted) | Should -Be @('img/a.png')
+        @($r.Reused).Count | Should -Be 0
+        [IO.File]::ReadAllText((Join-Path $c.Staging 'img/a.webp')) | Should -BeExactly 'webp'
+        $r.Manifest['img/a.webp'].sha256 | Should -Be (Get-Sha256 $png)
+        $r.Manifest['img/a.webp'].params | Should -Be 'webp-lossless-1600'
+    }
+
+    It 'drops manifest entries of images no longer published' {
+        $c = New-StagingCase 'orphan'
+        New-TestFile $c.Pub 'img/a.png' | Out-Null
+        New-TestFile $c.Pub 'n.md' "![[a.png]]`n" | Out-Null
+        $manifest = @{ 'img/gone.webp' = @{ sha256 = 'aa'; params = 'webp-q80-1600' } }
+
+        $r = Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest $manifest -RobocopyFilters $script:filters
+
+        $r.Manifest.ContainsKey('img/gone.webp') | Should -BeFalse
+        $r.Manifest.ContainsKey('img/a.webp') | Should -BeTrue
+    }
+
+    It 'keeps CRLF, BOM and accented names intact while rewriting' {
+        $c = New-StagingCase 'bytes'
+        New-TestFile $c.Pub 'Immagini città/Foto Bella.PNG' 'A' | Out-Null
+        $crlf = "---`r`ntitle: Città`r`nimage: Immagini città/Foto Bella.PNG`r`n---`r`nè fine`r`n"
+        $bom = [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes("![[Foto Bella.PNG]]`r`n")
+        New-TestFile $c.Pub 'Sezione/Nota è.md' $crlf | Out-Null
+        New-Item -ItemType Directory -Force $c.Pub | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $c.Pub 'bom.md'), $bom)
+
+        Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest @{} -RobocopyFilters $script:filters | Out-Null
+
+        Join-Path $c.Staging 'Immagini città/Foto Bella.webp' | Should -Exist
+        [IO.File]::ReadAllText((Join-Path $c.Staging 'Sezione/Nota è.md')) |
+            Should -BeExactly ($crlf -replace 'Foto Bella\.PNG', 'Foto Bella.webp')
+        $out = [IO.File]::ReadAllBytes((Join-Path $c.Staging 'bom.md'))
+        $out[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
+        [Text.Encoding]::UTF8.GetString($out[3..($out.Length - 1)]) | Should -BeExactly "![[Foto Bella.webp]]`r`n"
+    }
+
+    It 'throws when the destination webp already exists in staging' {
+        $c = New-StagingCase 'collision'
+        New-TestFile $c.Pub 'img/a.png' | Out-Null
+        New-TestFile $c.Pub 'img/a.webp' | Out-Null
+        New-TestFile $c.Pub 'n.md' 'x' | Out-Null
+
+        { Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest @{} -RobocopyFilters $script:filters } |
+            Should -Throw "*Esiste gia'*"
+    }
+
+    It 'never modifies the Publish folder' {
+        $c = New-StagingCase 'readonly'
+        New-TestFile $c.Pub 'img/a.png' 'A' | Out-Null
+        New-TestFile $c.Pub 'n.md' "![[a.png]]`n" | Out-Null
+        New-TestFile $c.Pub 'sub/m.md' "![](../img/a.png)`n" | Out-Null
+        $snapshot = {
+            Get-ChildItem -LiteralPath $c.Pub -Recurse -File | Sort-Object FullName |
+                ForEach-Object { "$($_.FullName)=$(Get-Sha256 $_.FullName)" }
+        }
+        $before = @(& $snapshot)
+
+        Build-PublishStaging -PublishDir $c.Pub -StagingDir $c.Staging -ContentDir $c.Content -Manifest @{} -RobocopyFilters $script:filters | Out-Null
+
+        @(& $snapshot) | Should -Be $before
+    }
+}

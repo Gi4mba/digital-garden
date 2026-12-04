@@ -140,3 +140,102 @@ function Update-ImageReferences {
     }
     $result
 }
+
+# PNG/JPG/JPEG files in Publish (case-insensitive extension), as paths relative to the root with /, sorted
+# ordinally. .obsidian and .trash are skipped like everywhere else. Wrap the call in @() to get an array
+# even for zero or one result.
+function Get-ConvertibleImages {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][string]$PublishDir)
+
+    $root = (Resolve-Path -LiteralPath $PublishDir).Path.TrimEnd('\', '/')
+    $rels = [string[]]@(
+        Get-ChildItem -LiteralPath $root -Recurse -File |
+            Where-Object { $_.Extension -match '^\.(png|jpe?g)$' } |
+            ForEach-Object { $_.FullName.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/' } |
+            Where-Object { -not (($_ -split '/') | Where-Object { $script:ExcludedDirs -contains $_ }) }
+    )
+    [Array]::Sort($rels, [StringComparer]::Ordinal)
+    $rels
+}
+
+# Copies Publish into $StagingDir (robocopy with the caller's filters), turns every PNG/JPG/JPEG into a
+# <stem>.webp next to it (reusing the WebP already in $ContentDir when the manifest says hash and params
+# are unchanged), drops the originals from the staging copy and rewrites the references in the staged
+# notes. Publish itself is only read. Converted/Reused list the originals (relative paths with /);
+# Manifest holds only the images present in this run, keyed by the WebP relative path.
+function Build-PublishStaging {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$PublishDir,
+        [Parameter(Mandatory)][string]$StagingDir,
+        [Parameter(Mandatory)][string]$ContentDir,
+        [Parameter(Mandatory)][hashtable]$Manifest,
+        [string[]]$RobocopyFilters = @()
+    )
+
+    $publishRoot = (Resolve-Path -LiteralPath $PublishDir).Path.TrimEnd('\', '/')
+    New-Item -ItemType Directory -Force $StagingDir | Out-Null
+    $stagingRoot = (Resolve-Path -LiteralPath $StagingDir).Path.TrimEnd('\', '/')
+
+    & robocopy $publishRoot $stagingRoot /MIR /NJH /NJS /NP /NFL /NDL @RobocopyFilters | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy fallito (exit code $LASTEXITCODE)" }
+
+    $converted = [System.Collections.Generic.List[string]]::new()
+    $reused = [System.Collections.Generic.List[string]]::new()
+    $newManifest = @{}
+    $convertedFull = @{}
+
+    foreach ($rel in @(Get-ConvertibleImages -PublishDir $publishRoot)) {
+        $source = [IO.Path]::GetFullPath((Join-Path $publishRoot $rel))
+        $webpRel = [IO.Path]::ChangeExtension($rel, '.webp')
+        $paramsKey = Get-ImageParamsKey -Extension ([IO.Path]::GetExtension($rel))
+        $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+
+        $stagedOriginal = Join-Path $stagingRoot $rel
+        $stagedWebp = Join-Path $stagingRoot $webpRel
+        if (Test-Path -LiteralPath $stagedWebp) {
+            throw "Esiste gia' un file con il nome di destinazione '$webpRel': impossibile convertire '$rel'."
+        }
+
+        $entry = $Manifest[$webpRel]
+        $cached = Join-Path $ContentDir $webpRel
+        $canReuse = $Manifest.ContainsKey($webpRel) -and
+            $entry -is [System.Collections.IDictionary] -and
+            $entry['sha256'] -ceq $hash -and
+            $entry['params'] -ceq $paramsKey -and
+            (Test-Path -LiteralPath $cached -PathType Leaf)
+
+        if ($canReuse) {
+            Copy-Item -LiteralPath $cached -Destination $stagedWebp
+            $reused.Add($rel)
+        } else {
+            Convert-ImageToWebp -Source $source -Destination $stagedWebp -ParamsKey $paramsKey
+            $converted.Add($rel)
+        }
+        Remove-Item -LiteralPath $stagedOriginal -Force
+
+        $newManifest[$webpRel] = @{ sha256 = $hash; params = $paramsKey }
+        $convertedFull[$source] = $true
+    }
+
+    if ($convertedFull.Count) {
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        foreach ($note in Get-ChildItem -LiteralPath $stagingRoot -Recurse -File -Filter '*.md') {
+            $noteRel = $note.FullName.Substring($stagingRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+            # GetString keeps a BOM as U+FEFF (ReadAllText would swallow it) so the rewrite preserves it.
+            $text = $utf8.GetString([IO.File]::ReadAllBytes($note.FullName))
+            $updated = Update-ImageReferences -Text $text -NoteRel $noteRel -PublishRoot $publishRoot -Converted $convertedFull
+            if (-not [string]::Equals($updated, $text, [StringComparison]::Ordinal)) {
+                [IO.File]::WriteAllText($note.FullName, $updated, $utf8)
+            }
+        }
+    }
+
+    [pscustomobject]@{
+        Converted = [string[]]$converted.ToArray()
+        Reused    = [string[]]$reused.ToArray()
+        Manifest  = $newManifest
+    }
+}
