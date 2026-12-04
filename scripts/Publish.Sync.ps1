@@ -45,12 +45,24 @@ function Push-Publish {
 
 # Brings the local main up to date before the manifest is read and the mirror starts. Without --autostash:
 # uncommitted changes outside content/ stop the pull and are reported, never stashed behind the user's back.
+# A pull that stops on a conflict is rolled back, so a failed pull never leaves the repo mid-rebase.
 function Update-RepoFromOrigin {
     param([string]$RepoDir)
     $output = & git -C $RepoDir pull --rebase 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERRORE: git pull --rebase fallito:"
         foreach ($line in $output) { Write-Host "  $line" }
+        $inProgress = foreach ($name in 'rebase-merge', 'rebase-apply') {
+            $path = (& git -C $RepoDir rev-parse --git-path $name 2>$null | Select-Object -First 1)
+            if ($path) {
+                if (-not [IO.Path]::IsPathRooted($path)) { $path = Join-Path $RepoDir $path }
+                Test-Path -LiteralPath $path
+            }
+        }
+        if ($inProgress -contains $true) {
+            & git -C $RepoDir rebase --abort 2>&1 | Out-Null
+            Write-Host "Rebase annullato: il repo e' tornato com'era prima del pull."
+        }
         return 2
     }
     return 0
@@ -105,12 +117,18 @@ function Invoke-Publish {
     $rc = Update-RepoFromOrigin -RepoDir $RepoDir
     if ($rc -ne 0) { return $rc }
 
-    $manifest = Read-ImageManifest -Path $manifestPath
     $stagingDir = Join-Path ([IO.Path]::GetTempPath()) "publish-staging-$([guid]::NewGuid().ToString('N'))"
     try {
+        $manifest = Read-ImageManifest -Path $manifestPath
         $staging = Build-PublishStaging -PublishDir $PublishDir -StagingDir $stagingDir -ContentDir $contentDir `
             -Manifest $manifest -RobocopyFilters $script:RobocopyFilters
         Sync-PublishContent -PublishDir $stagingDir -ContentDir $contentDir
+        # Written even when empty: the pathspec below must always match a file.
+        Write-ImageManifest -Path $manifestPath -Manifest $staging.Manifest
+    }
+    catch {
+        Write-Host "ERRORE: $($_.Exception.Message)"
+        return 2
     }
     finally {
         if (Test-Path -LiteralPath $stagingDir) { Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -118,8 +136,6 @@ function Invoke-Publish {
     if ($staging.Converted.Count -or $staging.Reused.Count) {
         Write-Host "Immagini WebP: $($staging.Converted.Count) convertite, $($staging.Reused.Count) riusate dal manifest."
     }
-    # Written even when empty: the pathspec below must always match a file.
-    Write-ImageManifest -Path $manifestPath -Manifest $staging.Manifest
 
     & git -C $RepoDir add -A -- @manifestPathspec 2>&1 | Out-Null
     & git -C $RepoDir diff --cached --quiet -- @manifestPathspec 2>&1 | Out-Null

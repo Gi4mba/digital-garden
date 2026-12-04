@@ -261,4 +261,46 @@ Describe 'Invoke-Publish' {
         Test-Path (Join-Path $e.Repo 'content/a.md') | Should -BeFalse
         Test-Path (Join-Path $e.Repo 'content/img') | Should -BeFalse
     }
+
+    It 'returns code 2 and leaves no rebase in progress when the pull conflicts' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        (Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }).Code | Should -Be 0
+        # Stranded local publish commit that edits content/a.md.
+        Add-Note $e 'a.md' -Extra @('tags: local')
+        Invoke-Git $e.Repo remote set-url --push origin (Join-Path $e.Root 'nope.git')
+        (Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }).Code | Should -Be 2
+        # A second clone pushes a conflicting edit of the same lines.
+        $other = Join-Path $e.Root 'other'
+        & git clone $e.Remote $other 2>&1 | Out-Null
+        Invoke-Git $other config user.name other
+        Invoke-Git $other config user.email o@example.com
+        $remoteText = (Get-Content (Join-Path $other 'content/a.md') -Raw) -replace 'date: 2026-01-01', "date: 2026-01-01`ntags: remote"
+        [IO.File]::WriteAllText((Join-Path $other 'content/a.md'), $remoteText)
+        Invoke-Git $other add -A
+        Invoke-Git $other commit -m 'remote edit a'
+        Invoke-Git $other push origin main
+        Invoke-Git $e.Repo remote set-url --push origin $e.Remote
+        $headBefore = Get-Git $e.Repo rev-parse HEAD
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 2
+        Test-Path (Join-Path $e.Repo '.git/rebase-merge') | Should -BeFalse
+        Test-Path (Join-Path $e.Repo '.git/rebase-apply') | Should -BeFalse
+        Get-Git $e.Repo rev-parse HEAD | Should -Be $headBefore
+        $r.Text | Should -BeLike '*Rebase annullato*'
+    }
+
+    It 'returns code 2 with the error message and no commit when the converter throws' {
+        $e = New-Env
+        Add-Note $e 'a.md'
+        Mock Convert-ImageToWebp { throw 'boom' }
+        $stagingBefore = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'publish-staging-*').Count
+        $before = Get-Commits $e
+        $r = Invoke-PublishCapture @{ PublishDir = $e.Pub; RepoDir = $e.Repo }
+        $r.Code | Should -Be 2
+        $r.Text | Should -BeLike '*boom*'
+        Get-Commits $e | Should -Be $before
+        @(Get-ChildItem (Join-Path $e.Repo 'content') -Recurse -File).Count | Should -Be 1
+        @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'publish-staging-*').Count | Should -Be $stagingBefore
+    }
 }
