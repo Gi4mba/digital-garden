@@ -304,7 +304,7 @@ Describe 'Get-UnconvertedImageReferences' {
         @(Get-UnconvertedImageReferences -PublishDir $script:pub) | Should -HaveCount 0
     }
 
-    It 'reports <img>, a link with ? or #, and a link without !' -ForEach @(
+    It 'reports an img tag, a link with ? or #, and a link without !' -ForEach @(
         @{ Body = '<img src="img/a.png">'; Leaf = 'a.png' }
         @{ Body = '![x](img/a.png?raw=1)'; Leaf = 'a.png' }
         @{ Body = '![x](img/a.png#frag)'; Leaf = 'a.png' }

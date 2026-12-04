@@ -333,7 +333,7 @@ Describe 'Invoke-Publish' {
         @((Get-Git $e.Repo stash list) -split "`n" | Where-Object { $_ }) | Should -HaveCount 0
     }
 
-    It 'refuses a <img> reference to a converted image: code 1, error names the file, nothing written' {
+    It 'refuses an img tag reference to a converted image: code 1, error names the file, nothing written' {
         $e = New-Env
         Add-Note $e 'a.md' -Extra @('tags: x')
         Add-Content (Join-Path $e.Pub 'a.md') '<img src="img/c.jpg">'
