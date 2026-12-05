@@ -1,0 +1,22 @@
+{
+  "What AI has found in cryptography": {
+    "crop": [656, 236, 732, 400],
+    "points": [
+      { "label": "01 · CODE", "title": "Library bugs", "note": "patched, math intact" },
+      { "label": "02 · MATH", "title": "HAWK, AES-7", "note": "margins narrowed" },
+      {
+        "label": "03 · LATTICES",
+        "title": "Quantum attack",
+        "note": "galactic cost",
+        "highlight": true
+      }
+    ]
+  },
+  "Why bitcoin does not use rsa": {
+    "headline": "Why Bitcoin does not use RSA",
+    "crop": [680, 452, 684, 300]
+  },
+  "Known and unknown threats to Bitcoin": {
+    "crop": [672, 128, 700, 601]
+  }
+}

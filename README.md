@@ -29,3 +29,19 @@ Incolla le immagini nella nota (Ctrl+V) e tienile dentro `Publish/`, per esempio
 ## Logo e immagini del sito
 
 Il logo (la rete di sei nodi), la favicon, le icone per telefono e la cover delle anteprime social nascono da un solo disegno, in `scripts/brand-assets.mjs`. Per rigenerare tutto in `quartz/static`: `node scripts/brand-assets.mjs` (il nome sulla cover usa il font in `scripts/fonts/`, licenza OFL). Il manifest è `quartz/static/site.webmanifest` e va tenuto allineato a nome e descrizione in `quartz/site-info.ts` (lo verifica `npm test`). Le pagine senza cover propria usano `og-image.png` come anteprima. WhatsApp e gli altri social tengono in memoria le anteprime già viste: un link già condiviso può mostrare la vecchia immagine per giorni.
+
+## Storie Instagram
+
+`scripts/story.mjs` disegna una storia 9:16 per una nota, nello stile dei banner (`scripts/banners.mjs`). I testi vengono dal frontmatter: un titolo nella forma `Serie - N. Domanda` diventa l'etichetta `Serie · N / totale` (il totale conta le note della serie in `content/`), con la domanda sopra e il nome del file come titolo grande. Senza serie, l'etichetta è il primo tag e il titolo grande è `title`. Sotto c'è `description`, poi l'immagine della nota: se è un banner di `banners.mjs` viene ridisegnata in vettoriale e ritagliata sullo schema, altrimenti viene riempita nel riquadro.
+
+```powershell
+node scripts/story.mjs "content/What AI has found in cryptography.md"
+```
+
+```powershell
+node scripts/story.mjs --all
+```
+
+Per ogni nota escono in `private/stories/<nota>/` (fuori da git): `story.png` (1080×1920, da caricare), `story@2x.png` (2160×3840) e `story-guide.png`, che mostra in arancio la zona libera per l'adesivo link sotto "READ THE FULL NOTE" e le fasce coperte dall'interfaccia di Instagram. `--out <cartella>` cambia la destinazione.
+
+`scripts/stories.json` contiene le aggiunte per singola nota, con il nome del file come chiave: `headline`, `question`, `kicker`, `description` sostituiscono il testo ricavato; `crop` (`[x, y, larghezza, altezza]` in pixel del banner) sceglie la parte di schema; `points` aggiunge fino a tre schede (`label`, `title`, `note`, `highlight`). I test sono in `scripts/story.test.mjs` (`node --test scripts/story.test.mjs`).

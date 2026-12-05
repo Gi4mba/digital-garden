@@ -25,6 +25,9 @@ const PY = 96
 const PW = W - M - PX
 const PH = H - 2 * M
 
+// Framed-scheme area, in banner pixels.
+export const PANEL_BOX = { x: PX, y: PY, w: PW, h: PH }
+
 const text = (x, y, t, size, fill, { anchor = "start", weight = 400, spacing = 0 } = {}) =>
   `<text x="${x}" y="${y}" ${FONT} font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}" letter-spacing="${spacing}">${t}</text>`
 
@@ -155,7 +158,7 @@ ${text(x2 + 36, cy0 + ch - 100, "No estimate", 26, MUTED)}
 ${text(x2 + 36, cy0 + ch - 62, "and no plan", 26, MUTED)}`
 }
 
-const BANNERS = {
+export const BANNERS = {
   "rsa-1-ai-findings": () =>
     slide({
       n: 1,
@@ -179,18 +182,21 @@ const BANNERS = {
     }),
 }
 
-const args = process.argv.slice(2)
-const previewDir = args[0] === "--preview" ? args[1] : null
-const write = args[0] === "--write"
-if (!previewDir && !write) {
-  console.log("Use --preview <dir> or --write")
-  process.exit(1)
-}
-const outDir = write ? path.join(HERE, "..", "content", "img") : previewDir
-fs.mkdirSync(outDir, { recursive: true })
-for (const [name, draw] of Object.entries(BANNERS)) {
-  const img = sharp(Buffer.from(draw()))
-  const file = path.join(outDir, `${name}.${write ? "webp" : "png"}`)
-  await (write ? img.webp({ quality: 88 }) : img.png()).toFile(file)
-  console.log(file)
+// Run only as a script: scripts/story.mjs imports BANNERS and PANEL_BOX.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2)
+  const previewDir = args[0] === "--preview" ? args[1] : null
+  const write = args[0] === "--write"
+  if (!previewDir && !write) {
+    console.log("Use --preview <dir> or --write")
+    process.exit(1)
+  }
+  const outDir = write ? path.join(HERE, "..", "content", "img") : previewDir
+  fs.mkdirSync(outDir, { recursive: true })
+  for (const [name, draw] of Object.entries(BANNERS)) {
+    const img = sharp(Buffer.from(draw()))
+    const file = path.join(outDir, `${name}.${write ? "webp" : "png"}`)
+    await (write ? img.webp({ quality: 88 }) : img.png()).toFile(file)
+    console.log(file)
+  }
 }
