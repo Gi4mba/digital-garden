@@ -18,4 +18,11 @@ if (-not $PublishDir) {
     $PublishDir = (Get-Content $configPath -Raw | ConvertFrom-Json).publishDir
 }
 
-exit (Invoke-Publish -PublishDir $PublishDir -RepoDir $RepoDir -WhatIf:$WhatIfPreference)
+$code = Invoke-Publish -PublishDir $PublishDir -RepoDir $RepoDir -WhatIf:$WhatIfPreference
+
+# Lanciato con doppio clic o da un collegamento la finestra si chiuderebbe subito: tienila aperta.
+$parent = (Get-Process -Id $PID).Parent
+if ($parent -and $parent.ProcessName -eq 'explorer') {
+    Read-Host "Premi Invio per chiudere" | Out-Null
+}
+exit $code
