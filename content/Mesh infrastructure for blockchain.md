@@ -6,10 +6,12 @@ date: 2026-10-02
 ---
 How could people in areas without internet coverage ever use a blockchain? And what happens if a large-scale conflict destroys network infrastructure in part of the world? I was turning these questions over when my father sent me a post about **Meshtastic** and **MeshCore**, and the question became concrete: "*can a mesh network carry a blockchain?*"
 
+
 ### Why a mesh cannot run consensus
 ---
 Mesh topology is appealing, but **LoRa-based meshes** offer very **little bandwidth** and **high latency**.
 Block confirmation requires consensus to spread quickly across the network. A radio mesh partitions often, and every partition that keeps producing blocks becomes a fork. A mesh is therefore **the wrong place to run consensus**.
+
 
 ### Mesh as a transport layer
 ---
@@ -20,6 +22,7 @@ This suggests a three-layer architecture:
 - **Gateway/Aggregator** — nodes with an intermittent uplink (satellite, occasional 4G) that store, forward and batch transactions.
 - **Anchors (L1/L2)** — the chain responsible for ordering and finality.
 
+
 ### The main problem: offline double-spending
 ---
 Without a synchronized global state, a user can sign several transaction spending the same balance in different partitions. **Two mitigation** stand out:
@@ -27,6 +30,7 @@ Without a synchronized global state, a user can sign several transaction spendin
 2. **Capped spending with slashing**. Each key has an offline spending limit, backed by collateral. When the gateway anchors the transactions and a conflict is detected, the collateral is slashed and paid to the party that suffered the loss. This frees capital but requires a dispute contract.
 
 The choice depends on the value at risk. For micro-payments, either option is enough. For attestations (sensor data, supply chain), double spending does not arise at all: the only requirement ius a credible timestamp, witch the anchor provides.
+
 
 ### What follows from this
 ---
