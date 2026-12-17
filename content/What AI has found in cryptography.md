@@ -9,9 +9,9 @@ tags: cryptography
 
 Vulnerabilities come from [[What AI has found in cryptography#Bugs in the code|bugs in the implementation layer]] which is fixable, or [[What AI has found in cryptography#Weaknesses in the math|weaknesses in the underlying math]]. Anthropic published [[What AI has found in cryptography#A quantum attack on post-quantum standards|a quantum attack on the lattice family behind the new standards]] using frontier models, but it is far too costly to be practical today. An Anthropic mathematician also claimed a [[What AI has found in cryptography#Verified is not understood|proof of the Riemann hypothesis]]. Is our [[What AI has found in cryptography#What this adds up to|margin shrinking]]?
 
----
+> [!status] Status as of 3 December 2026. This note relies on independent reviewers where they exist.
 
-Status as of 3 December 2026. This note relies on independent reviewers where they exist.
+---
 
 What AI has found in cryptography so far? I wanted to separate what AI has actually found in cryptography from what the headlines suggest. The findings are of three different kinds and none of them touches Bitcoin's signatures.
 

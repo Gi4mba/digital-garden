@@ -10,9 +10,9 @@ tags: cryptography
 What [[Known and unknown threats to Bitcoin#The known threat Shor's algorithm|Google found in March 2026]] is a resource estimate to accomplish a successful attack on a curve-based cryptography. Bitcoin is already [[Known and unknown threats to Bitcoin#Bitcoin's first step|moving its first steps]], highlighting the path of a soft fork. [[Known and unknown threats to Bitcoin#The unknown threat|The unknown threat]] points to the erosion of the margin needed to break cryptography.
 [[Known and unknown threats to Bitcoin#What would change the picture|What would change the picture]] if AI could [[Known and unknown threats to Bitcoin#The question|find structures humans have not]]?
 
----
+> [!status] Status as of 3 December 2026.
 
-Status as of 3 December 2026.
+---
 
 Bitcoin's signatures face one recognized threat, with an estimate and a migration plan, and another that has none of these. I put them side by side because the difference between them is relevant.
 

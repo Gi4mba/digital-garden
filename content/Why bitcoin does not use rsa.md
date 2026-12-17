@@ -10,9 +10,9 @@ tags: cryptography
 [[Why bitcoin does not use rsa#Cryptography is a one-way door|Cryptography is a one-way function family]]. Bitcoin never used RSA. It authorizes spending with ECDSA and, since Taproot, with Schnorr signatures (BIP-340), both on a curve called **secp256k1**.
 [[Why bitcoin does not use rsa#Why the keys differ in size|RSA and ECDSA differ in key size]] due to their structure. ECDSA and Schnorr share [[Why bitcoin does not use rsa#One weak point, two signature schemes|the same hard problem]] with different proofs. [[Why bitcoin does not use rsa#What stays open|Is AI finding patterns]] that researchers have ignored for decades?
 
----
+> [!status] Status as of 3 December 2026.
 
-Status as of 3 December 2026.
+---
 
 Why does Bitcoin not use RSA? If someone found a fast way to break RSA, would Bitcoin fall with it? The answer says something useful about how cryptography earns trust.
 
