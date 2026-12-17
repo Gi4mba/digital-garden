@@ -195,6 +195,43 @@ export const GARDEN_CSS = `
   margin: 0.4em 0 0;
 }
 
+/* A rule followed by text, not by a heading, needs its own air below. */
+.page[data-frame="garden"] .markdown-rendered hr + :is(p, ul, ol) {
+  margin-top: 1.75rem;
+}
+
+/* TL;DR: links keep the body weight, so a link-dense summary stays readable. */
+.page[data-frame="garden"] .markdown-rendered [id="tldr"] + p a {
+  font-weight: inherit;
+}
+
+/* Status: when the facts were checked. It closes the TL;DR, in the voice of the header date. */
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="status"] {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="status"] .callout-icon {
+  display: none;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="status"] .callout-title {
+  padding: 0;
+  margin: 0;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="status"] .callout-title-inner,
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="status"] .callout-title p {
+  margin: 0;
+  color: var(--gray);
+  font-family: var(--headerFont);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.page[data-frame="garden"] .markdown-rendered .callout[data-callout="status"] + hr {
+  margin-top: 1.5rem;
+}
+
 /* Related notes and Sources: closing sections, not part of the argument. */
 .page[data-frame="garden"] .markdown-rendered .callout:is([data-callout="related"], [data-callout="sources"]) {
   margin: 0;
