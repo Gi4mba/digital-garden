@@ -31,13 +31,14 @@ export const PANEL_BOX = { x: PX, y: PY, w: PW, h: PH }
 const text = (x, y, t, size, fill, { anchor = "start", weight = 400, spacing = 0 } = {}) =>
   `<text x="${x}" y="${y}" ${FONT} font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}" letter-spacing="${spacing}">${t}</text>`
 
-function slide({ n, title, caption, visual }) {
+function slide({ n, label, title, caption, visual }) {
+  const strip = label ?? `${n} / 3`
   const titleLines = title.map((l, i) => text(M, 330 + i * 62, l, 54, TEXT, { weight: 700 })).join("")
   const capLines = caption.map((l, i) => text(M, 330 + title.length * 62 + 36 + i * 34, l, 24, MUTED)).join("")
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <rect width="${W}" height="${H}" fill="${BG}"/>
 <rect x="${M}" y="${M + 6}" width="48" height="4" rx="2" fill="${INK}"/>
-${text(M, M + 54, `RSA(I)  ·  ${n} / 3`, 22, INK, { weight: 600, spacing: 3 })}
+${text(M, M + 54, `RSA(I)  ·  ${strip}`, 22, INK, { weight: 600, spacing: 3 })}
 ${titleLines}
 ${capLines}
 ${text(M, H - M + 4, "HYPHAE", 18, MUTED, { weight: 600, spacing: 4 })}
@@ -94,12 +95,12 @@ function lattice() {
 }
 
 // Elliptic curve y^2 = x^3 + 7, drawn as one open path.
-function curve(cx, cy, s) {
+function curve(cx, cy, s, width = 4, opacity = 1) {
   const pts = []
   for (let x = -1.9129; x <= 2.1; x += 0.01) pts.push([x, Math.sqrt(x ** 3 + 7)])
   const upper = [...pts].reverse().map(([x, y]) => `${cx + x * s},${cy - y * s}`)
   const lower = pts.map(([x, y]) => `${cx + x * s},${cy + y * s}`)
-  return `<polyline points="${[...upper, ...lower].join(" ")}" fill="none" stroke="${INK}" stroke-width="4" stroke-linejoin="round"/>`
+  return `<polyline points="${[...upper, ...lower].join(" ")}" fill="none" stroke="${INK}" stroke-width="${width}" stroke-linejoin="round" opacity="${opacity}"/>`
 }
 
 // 2. RSA factoring against the elliptic curve.
@@ -158,6 +159,95 @@ ${text(x2 + 36, cy0 + ch - 100, "No estimate", 26, MUTED)}
 ${text(x2 + 36, cy0 + ch - 62, "and no plan", 26, MUTED)}`
 }
 
+// 4. A curve with no name, and the reactions that moved before anyone could prove why.
+function mystery() {
+  const cx = PX + PW * 0.42
+  const cy = PY + 260
+  const s = 46
+  const row = PY + PH - 150
+
+  // A faint axis and a few quiet reference points, so the curve reads as a plotted graph.
+  const axis = `<line x1="${PX + 60}" y1="${cy}" x2="${PX + PW - 60}" y2="${cy}" stroke="${LINE}" stroke-width="1.5" stroke-dasharray="2 6" opacity="0.7"/>
+<line x1="${cx}" y1="${PY + 60}" x2="${cx}" y2="${row - 70}" stroke="${LINE}" stroke-width="1.5" stroke-dasharray="2 6" opacity="0.5"/>`
+  const refDots = [0.9, 1.4]
+    .map((x) => {
+      const y = Math.sqrt(x ** 3 + 7)
+      return `<circle cx="${cx + x * s}" cy="${cy - y * s}" r="4" fill="${INK}" opacity="0.4"/>
+<circle cx="${cx + x * s}" cy="${cy + y * s}" r="4" fill="${INK}" opacity="0.4"/>`
+    })
+    .join("")
+
+  // The curve itself is public. What is not said is which parameters it uses, so a lens sits on
+  // the curve with a gap where the point should be, and a card beside it blacks the parameters out.
+  const qx = -1.0
+  const qy = Math.sqrt(qx ** 3 + 7)
+  const lx = cx + qx * s
+  const ly = cy - qy * s
+  const r = 78
+  const mag = 2.4 * s
+  const near = []
+  const far = []
+  for (let x = qx - 0.7; x <= qx + 0.7; x += 0.01) {
+    const y = Math.sqrt(x ** 3 + 7)
+    const X = lx + (x - qx) * mag
+    const Y = ly - (y - qy) * mag
+    if (Math.hypot(X - lx, Y - ly) < 36) continue
+    ;(x < qx ? near : far).push(`${X},${Y}`)
+  }
+  const reach = (r + 62) * Math.SQRT1_2
+  const lens = `<defs><clipPath id="lens"><circle cx="${lx}" cy="${ly}" r="${r - 3}"/></clipPath></defs>
+<line x1="${lx}" y1="${ly}" x2="${lx + reach}" y2="${ly + reach}" stroke="${INK}" stroke-width="13" stroke-linecap="round"/>
+<circle cx="${lx}" cy="${ly}" r="${r}" fill="${BG}"/>
+<g clip-path="url(#lens)">
+<polyline points="${near.join(" ")}" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+<polyline points="${far.join(" ")}" fill="none" stroke="${INK}" stroke-width="8" stroke-linecap="round"/>
+</g>
+<circle cx="${lx}" cy="${ly}" r="${r}" fill="none" stroke="${INK}" stroke-width="6"/>
+<path d="M${lx - 58} ${ly - 22} A62 62 0 0 1 ${lx - 26} ${ly - 58}" fill="none" stroke="${TEXT}" stroke-width="4" stroke-linecap="round" opacity="0.3"/>
+${text(lx, ly + 19, "?", 52, TEXT, { anchor: "middle", weight: 700 })}`
+
+  // Parameter card: the values are the unknown, so they are drawn as redaction bars.
+  const ax = cx + 1.8 * s
+  const ay = cy + Math.sqrt(1.8 ** 3 + 7) * s
+  const cardX = PX + PW - 60 - 250
+  const cardY = cy + 40
+  const card = `<line x1="${ax}" y1="${ay}" x2="${cardX}" y2="${cardY + 110}" stroke="${INK}" stroke-width="2" stroke-dasharray="3 5" opacity="0.7"/>
+<circle cx="${ax}" cy="${ay}" r="6" fill="${INK}"/>
+<rect x="${cardX}" y="${cardY}" width="250" height="140" rx="10" fill="${PANEL}" stroke="${LINE}" stroke-width="2"/>
+${text(cardX + 22, cardY + 30, "ELLIPTIC CURVES", 12, MUTED, { weight: 600, spacing: 3 })}
+${["secp256k1", "P-256", "P-521"].map((n, i) => text(cardX + 22, cardY + 64 + i * 28, n, 20, TEXT, { weight: 600 })).join("")}`
+
+  const shield = (x, y) => `<path d="M${x - 19} ${y - 20} L${x + 19} ${y - 20} L${x + 19} ${y + 2} Q${x + 19} ${y + 24} ${x} ${y + 33} Q${x - 19} ${y + 24} ${x - 19} ${y + 2} Z" fill="none" stroke="${INK}" stroke-width="3"/>`
+  const padlock = (x, y) => `<rect x="${x - 16}" y="${y - 3}" width="32" height="24" rx="4" fill="none" stroke="${INK}" stroke-width="3"/>
+<path d="M${x - 10} ${y - 3} V${y - 14} A10 10 0 0 1 ${x + 10} ${y - 14} V${y - 3}" fill="none" stroke="${INK}" stroke-width="3"/>`
+  const bitcoin = (x, y) => `<circle cx="${x}" cy="${y + 8}" r="21" fill="none" stroke="${INK}" stroke-width="3"/>
+${text(x, y + 17, "₿", 27, TEXT, { anchor: "middle", weight: 700 })}`
+  const magnifier = (x, y) => `<circle cx="${x - 5}" cy="${y + 3}" r="16" fill="${BG}" fill-opacity="0.3" stroke="${INK}" stroke-width="3"/>
+<line x1="${x + 7}" y1="${y + 15}" x2="${x + 19}" y2="${y + 27}" stroke="${INK}" stroke-width="5" stroke-linecap="round"/>`
+
+  const icon = (x, draw, caption, day) => `${draw(x, row)}
+${text(x, row + 52, caption, 14, MUTED, { anchor: "middle", weight: 600 })}
+${text(x, row + 72, day, 14, INK, { anchor: "middle" })}`
+
+  const x0 = PX + 140
+  const step = (PW - 280) / 3
+  const icons = [
+    icon(x0, shield, "government", "2 Dec"),
+    icon(x0 + step, padlock, "browsers", "4 Dec"),
+    icon(x0 + 2 * step, bitcoin, "Bitcoin", "7 Dec"),
+    icon(x0 + 3 * step, magnifier, "researchers", "16 Dec"),
+  ].join("")
+
+  return `${axis}
+${curve(cx, cy, s, 11, 0.18)}
+${curve(cx, cy, s)}
+${refDots}
+${card}
+${lens}
+<line x1="${PX + 60}" y1="${row - 50}" x2="${PX + PW - 60}" y2="${row - 50}" stroke="${LINE}" stroke-width="2"/>
+${icons}`
+}
+
 export const BANNERS = {
   "rsa-1-ai-findings": () =>
     slide({
@@ -179,6 +269,13 @@ export const BANNERS = {
       title: ["Known and", "unknown threats", "to Bitcoin"],
       caption: ["One has an estimate", "and a plan. One has neither."],
       visual: threats(),
+    }),
+  "rsa-4-ecdsa-update": () =>
+    slide({
+      label: "UPDATE",
+      title: ["The Mystery of", "Cryptographic", "December"],
+      caption: ["No curve is named.", "Governments, browsers and", "Bitcoin all moved before", "the proof went public."],
+      visual: mystery(),
     }),
 }
 
